@@ -29,3 +29,7 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 风险巡查凭据办理时由前端/值班台指定，普通动作忽略这两个字段。
+    receipt_id: int | None = None
+    shift: str | None = None
+    values: dict[str, Any] = Field(default_factory=dict)

@@ -35,12 +35,17 @@
       </label>
       <button class="btn" data-testid="query" type="submit">查询</button>
       <button class="btn ghost" data-testid="reset" type="button" @click="resetFilters">重置条件</button>
+      <label v-if="isFireModule" class="filter-item">
+        <span>办理班组</span>
+        <input v-model="actionShift" data-testid="action-shift" placeholder="防火班" />
+      </label>
     </form>
 
     <table class="data-table">
       <thead>
         <tr>
           <th v-for="column in meta.fields" :key="column">{{ column }}</th>
+          <th v-for="column in meta.optionalFields ?? []" :key="`opt-${column}`">{{ column }}</th>
           <th>当前状态</th>
           <th>可执行动作</th>
         </tr>
@@ -48,6 +53,7 @@
       <tbody>
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
           <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
+          <td v-for="column in meta.optionalFields ?? []" :key="`opt-${column}`">{{ row[column] ?? '—' }}</td>
           <td>{{ row.status }}</td>
           <td class="row-actions">
             <button
@@ -63,7 +69,7 @@
           </td>
         </tr>
         <tr v-if="!rows.length">
-          <td :colspan="meta.fields.length + 2" class="empty-state">
+          <td :colspan="meta.fields.length + (meta.optionalFields?.length ?? 0) + 2" class="empty-state">
             暂无{{ meta.name }}数据，可先登记{{ meta.entity }}
           </td>
         </tr>
@@ -77,6 +83,13 @@
           <span>{{ field }}</span>
           <input v-model="createValues[field]" :data-testid="`create-${field}`" required />
         </label>
+        <label v-for="field in meta.optionalFields ?? []" :key="`opt-${field}`" class="create-field">
+          <span>{{ field }}（选填）</span>
+          <input v-model="createValues[field]" :data-testid="`create-${field}`" />
+        </label>
+        <p v-if="meta.optionalFields?.length" class="page-desc">
+          确认后的记录才参与判定；只有风力级别、缺实测速率或缺降水量的记录会标为待核。
+        </p>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
           <button class="btn primary" data-testid="submit-create" type="submit" :disabled="creating">
@@ -115,6 +128,8 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const actionShift = ref('防火班')
+const isFireModule = meta.key === 'fire_prevention'
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -145,7 +160,8 @@ async function exportRows() {
 }
 
 function openCreate() {
-  createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+  const fields = [...meta.fields, ...(meta.optionalFields ?? [])]
+  createValues.value = Object.fromEntries(fields.map((field) => [field, '']))
   errorMessage.value = ''
   showCreate.value = true
 }
@@ -168,7 +184,15 @@ async function submitCreate() {
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    // 解除风险按原凭据办理：已接手的记录带上风险凭据 id，避免误用后一轮实测。
+    const options = isFireModule
+      ? {
+          shift: actionShift.value || '防火班',
+          receiptId:
+            action === '解除风险' && Number(row['风险凭据id']) ? Number(row['风险凭据id']) : undefined,
+        }
+      : undefined
+    const result = await applyAction(meta.key, Number(row.id), action, options)
     if (!result.ok) throw new Error(result.message)
     await reload()
   } catch (error) {
